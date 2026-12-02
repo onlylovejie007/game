@@ -391,10 +391,11 @@ function step() {
     snake.pop(); // 没吃到就移除尾巴
   }
 
+  // 先绘制再落盘：万一存档写入抛异常（配额满等），画面也不会被冻结
+  draw();
+
   // 每走若干步静默落盘一次：即使浏览器崩溃/断电，也能保住最近的进度
   if (++stepsSinceSave >= AUTOSAVE_INTERVAL) saveGame(true);
-
-  draw();
 }
 
 function draw() {
@@ -479,7 +480,7 @@ function updateOverlayButtons() {
 // ---------- 保存 / 读取 ----------
 // 唯一的落盘入口：序列化当前状态并更新 hasSave 标记。
 // saveGame / exitGame / autoSaveOnHide 都走这里，避免各自拼一份 data。
-function writeSdaoave(silent = false) {
+function writeSave(silent = false) {
   const data = {
     version: SAVE_VERSION,
     savedAt: Date.now(),
