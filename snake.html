@@ -12,38 +12,54 @@
     background: #1a1a2e;
     color: #eee;
     font-family: "Microsoft YaHei", sans-serif;
-    /* 禁止页面被滑动拖拽，避免触控时误触滚动 */
-    touch-action: none;
-    overflow: hidden;
+    /* 滑动禁用只针对画布/摇杆（见 canvas、#pad），页面本身仍可滚动，
+       否则矮屏上工具栏会被裁掉且无法滚到 */
+    overflow-x: hidden;
   }
   body {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
+    /* 画布已铺满整屏，页面不再需要 flex 居中和底部预留空间 */
     min-height: 100vh;
     min-height: 100dvh;
+    padding: 0;
   }
-  h1 { margin: 10px 0; font-size: 24px; }
-  #info { margin-bottom: 10px; font-size: 14px; color: #aaa; }
+  /* 标题 + 得分：浮层叠在画布上，pointer-events:none 保证画布上的滑动不被拦截 */
+  #hud {
+    position: fixed;
+    left: 50%;
+    top: 6px;
+    transform: translateX(-50%);
+    z-index: 5;
+    text-align: center;
+    pointer-events: none;
+  }
+  #hud h1 { margin: 0; font-size: 24px; }
+  #hud #info { margin: 4px 0 0; font-size: 14px; color: #aaa; }
   canvas {
+    /* 铺满整个视口：横纵各自独立缩放，棋盘拉伸填满屏幕（格子不再是正方形） */
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    height: 100dvh;
+    z-index: 0;
     background: #0f0f1a;
-    border: 2px solid #444;
-    border-radius: 4px;
-    /* 画布随屏幕自适应，最大不超过 400px */
-    width: min(90vw, 400px);
-    height: min(90vw, 400px);
+    /* 画布上滑动只用来转向，不触发页面滚动 */
+    touch-action: none;
   }
   #overlay {
-    position: absolute;
+    position: fixed;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    z-index: 10;
     display: none;
-    background: rgba(0,0,0,0.7);
+    background: rgba(0,0,0,0.75);
     padding: 20px 30px;
     border-radius: 8px;
     text-align: center;
   }
   #overlay button {
-    margin-top: 10px;
+    margin: 10px 6px 0 0;
     padding: 10px 18px;
     background: #4CAF50;
     color: white;
@@ -52,28 +68,198 @@
     cursor: pointer;
     font-size: 16px;
   }
+  /* 删除存档按钮用警示色，避免和“继续”混淆 */
+  #btnDelete { background: #b03a3a; }
+  /* 退出提示里的换行需要保留，用 pre-line */
+  #overlayText { white-space: pre-line; }
+
+  /* 顶部提示条（保存成功等）：放在 HUD 下方，避免和标题/得分重叠 */
+  #toast {
+    position: fixed;
+    left: 50%;
+    top: 56px;
+    transform: translateX(-50%);
+    padding: 6px 14px;
+    background: rgba(0, 255, 136, 0.15);
+    border: 1px solid #00ff88;
+    border-radius: 4px;
+    color: #00ff88;
+    font-size: 13px;
+    opacity: 0;
+    transition: opacity 0.3s;
+    pointer-events: none;
+  }
+
+  /* 虚拟方向控制圆盘（摇杆）：固定在左下角，避开底部居中的工具栏 */
+  #pad {
+    position: fixed;
+    left: 16px;
+    bottom: 70px;
+    z-index: 15;
+    width: 150px;
+    height: 150px;
+    border-radius: 50%;
+    background: radial-gradient(circle at 50% 35%, #2b2b4a, #12122a);
+    border: 2px solid #444;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+    /* 禁止拖动圆盘时页面滚动/缩放 */
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    /* 平时不可见，触摸/滑动屏幕时才淡入（半透明） */
+    opacity: 0;
+    transition: opacity 0.25s ease;
+  }
+  #pad.show { opacity: 0.5; }
+  /* 四个方向标记，仅作装饰，不拦截事件 */
+  #pad .tick {
+    position: absolute;
+    color: #8a8aa8;
+    font-size: 18px;
+    pointer-events: none;
+  }
+  #pad .tick-up    { top: 8px;    left: 50%; transform: translateX(-50%); }
+  #pad .tick-down  { bottom: 8px; left: 50%; transform: translateX(-50%); }
+  #pad .tick-left  { left: 10px;  top: 50%; transform: translateY(-50%); }
+  #pad .tick-right { right: 10px; top: 50%; transform: translateY(-50%); }
+  /* 摇杆手柄 */
+  #knob {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: 46px;
+    height: 46px;
+    margin: -23px 0 0 -23px;
+    border-radius: 50%;
+    background: #00ff88;
+    box-shadow: 0 0 12px rgba(0, 255, 136, 0.5);
+    transform: translate(0, 0);
+    pointer-events: none;
+    transition: transform 0.08s linear;
+  }
+  #hint { margin-top: 8px; font-size: 12px; color: #777; }
+
+  /* 工具栏：暂停 / 保存 / 退出 —— 固定在底部，矮屏上也不会被裁掉 */
+  #toolbar {
+    position: fixed;
+    left: 50%;
+    bottom: 10px;
+    transform: translateX(-50%);
+    z-index: 20;
+    display: flex;
+    gap: 10px;
+    padding: 6px 10px;
+    background: rgba(26, 26, 46, 0.85);
+    border: 1px solid #333;
+    border-radius: 8px;
+  }
+  #toolbar button {
+    padding: 8px 16px;
+    background: #2b2b4a;
+    color: #ddd;
+    border: 1px solid #555;
+    border-radius: 4px;
+    cursor: pointer;
+    font-size: 14px;
+  }
+  #toolbar button:active { background: #3d3d66; }
+  #btnPause.paused { background: #ff8800; border-color: #ff8800; color: #fff; }
 </style>
 </head>
 <body>
-<h1>🐍 贪吃蛇</h1>
-<div id="info">得分: <span id="score">0</span> | 最高分: <span id="highscore">0</span></div>
+<!-- 标题/得分包进 #hud，才能命中样式里的固定浮层定位（原来没包，样式全落空） -->
+<div id="hud">
+  <h1>🐍 贪吃蛇</h1>
+  <div id="info">得分: <span id="score">0</span> | 最高分: <span id="highscore">0</span></div>
+</div>
 <canvas id="game" width="400" height="400"></canvas>
+
+<!-- 虚拟方向控制圆盘 -->
+<div id="pad">
+  <span class="tick tick-up">▲</span>
+  <span class="tick tick-right">▶</span>
+  <span class="tick tick-down">▼</span>
+  <span class="tick tick-left">◀</span>
+  <div id="knob"></div>
+</div>
+<div id="hint">拖动圆盘控制方向（也可在画布上滑动）</div>
+
+<!-- 工具栏 -->
+<div id="toolbar">
+  <button id="btnPause" onclick="togglePause()">⏸ 暂停</button>
+  <button id="btnSave" onclick="saveGame()">💾 保存</button>
+  <button id="btnExit" onclick="exitGame()">⏹ 退出</button>
+</div>
+
+<div id="toast"></div>
+
 <div id="overlay">
   <div id="overlayText"></div>
-  <button onclick="restart()">重新开始</button>
+  <div>
+    <button id="btnContinue" onclick="togglePause()">▶ 继续</button>
+    <button id="btnResume" onclick="resumeSaved()">继续上次</button>
+    <button id="btnRestart" onclick="restart()">重新开始</button>
+    <button id="btnDelete" onclick="deleteSave()">🗑 删除存档</button>
+  </div>
 </div>
 
 <script>
 // 游戏配置
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
-const CELL = 20;          // 每格大小
-const COLS = canvas.width / CELL;   // 20 列
-const ROWS = canvas.height / CELL;  // 20 行
+const CELL = 20;          // 每格大小（逻辑坐标）
+const COLS = 20;          // 20 列
+const ROWS = 20;          // 20 行
+const LOGICAL_W = COLS * CELL; // 逻辑画布尺寸，绘制始终按这套坐标
+const LOGICAL_H = ROWS * CELL;
+
+// 逻辑坐标 → 物理像素的缩放比（横、纵各自独立，高分屏适配）
+let scaleX = 1, scaleY = 1;
+
+// 按实际显示尺寸 × devicePixelRatio 重建后备缓冲区，避免手机上蛇身发糊
+function setupCanvas() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  const rect = canvas.getBoundingClientRect();
+  const w = Math.max(1, Math.round(rect.width));
+  const h = Math.max(1, Math.round(rect.height));
+  canvas.width = Math.round(w * dpr);
+  canvas.height = Math.round(h * dpr);
+  // 画布铺满整屏后通常不是正方形，横纵必须各自算缩放比。
+  // 之前两向共用同一个 scale，宽屏时纵向被放大到超出后备缓冲区，
+  // 棋盘下半部分直接被裁掉，于是那里的蛇身和食物就“不见了”。
+  scaleX = canvas.width / LOGICAL_W;
+  scaleY = canvas.height / LOGICAL_H;
+  ctx.setTransform(scaleX, 0, 0, scaleY, 0, 0);
+  draw();
+}
 
 let snake, food, dir, nextDir, score, highscore, speed, timer, gameOver;
+let paused = false;
+let awaitingSave = false; // 启动时检测到存档，等待用户选择
+const SAVE_KEY = 'snakeSave';
+// 存档格式版本：字段或棋盘规则变化时递增，旧存档会被判定为不兼容并清除
+const SAVE_VERSION = 1;
+// 每走这么多步自动落盘一次（静默），崩溃/断电也能保住进度
+const AUTOSAVE_INTERVAL = 10;
+let stepsSinceSave = 0;
 
-highscore = parseInt(localStorage.getItem('snakeHigh') || '0');
+// localStorage 在隐私模式 / 配额满时可能抛异常，统一兜底，避免游戏直接崩掉
+function storeGet(key) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+function storeSet(key, value) {
+  try { localStorage.setItem(key, value); return true; } catch { return false; }
+}
+function storeRemove(key) {
+  try { localStorage.removeItem(key); } catch { /* 忽略 */ }
+}
+
+// 最近一次读取发现存档损坏（已自动清除），用于提示用户
+let saveCorrupt = false;
+// 存档是否存在。只在写入/删除时更新，避免每次刷新按钮都重新解析一遍 JSON
+let hasSave = false;
+
+highscore = parseInt(storeGet('snakeHigh') || '0', 10) || 0;
 document.getElementById('highscore').textContent = highscore;
 
 function init() {
@@ -88,11 +274,36 @@ function init() {
   score = 0;
   speed = 200; // 毫秒/步（初始较慢）
   gameOver = false;
+  paused = false;
+  stepsSinceSave = 0;
   placeFood();
-  document.getElementById('overlay').style.display = 'none';
   document.getElementById('score').textContent = 0;
-  clearInterval(timer);
-  timer = setInterval(step, speed);
+  updatePauseButton();
+
+  // 检测到存档时，先暂停并让用户选择“继续上次”还是“重新开始”
+  const saved = loadSaved();
+  awaitingSave = !!saved;
+  if (awaitingSave) {
+    // 等待用户选择时视为暂停状态，摇杆/键盘不会移动蛇
+    paused = true;
+    clearInterval(timer);
+    timer = null;
+    document.getElementById('overlayText').textContent =
+      '发现上次保存的进度（' + saveSummary(saved) + '）';
+    document.getElementById('overlay').style.display = 'block';
+  } else {
+    document.getElementById('overlay').style.display = 'none';
+    clearInterval(timer);
+    timer = setInterval(step, speed);
+  }
+  updateOverlayButtons();
+  draw();
+
+  // 上一次读取发现存档损坏（已自动清除），提示一次
+  if (saveCorrupt) {
+    saveCorrupt = false;
+    showToast('上次存档已损坏，已自动清除');
+  }
 }
 
 function placeFood() {
@@ -126,7 +337,7 @@ function step() {
     document.getElementById('score').textContent = score;
     if (score > highscore) {
       highscore = score;
-      localStorage.setItem('snakeHigh', highscore);
+      storeSet('snakeHigh', String(highscore));
       document.getElementById('highscore').textContent = highscore;
     }
     placeFood();
@@ -140,12 +351,17 @@ function step() {
     snake.pop(); // 没吃到就移除尾巴
   }
 
+  // 每走若干步静默落盘一次：即使浏览器崩溃/断电，也能保住最近的进度
+  if (++stepsSinceSave >= AUTOSAVE_INTERVAL) saveGame(true);
+
   draw();
 }
 
 function draw() {
+  // setupCanvas 可能在 init 之前被调用，此时游戏状态还没建立
+  if (!snake || !food) return;
   ctx.fillStyle = '#0f0f1a';
-  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillRect(0, 0, LOGICAL_W, LOGICAL_H);
 
   // 画食物（红色圆点）
   ctx.fillStyle = '#ff4444';
@@ -167,26 +383,270 @@ function draw() {
 function endGame() {
   gameOver = true;
   clearInterval(timer);
+  // 蛇已撞死，存档失去意义；不清掉的话下次启动会“复活”一条死蛇
+  storeRemove(SAVE_KEY);
   draw();
   document.getElementById('overlayText').textContent =
     '游戏结束！得分: ' + score;
   document.getElementById('overlay').style.display = 'block';
+  updateOverlayButtons();
 }
 
 function restart() {
+  // 用户主动选择“重新开始”，同时清除旧存档，避免下次启动又弹出选择
+  storeRemove(SAVE_KEY);
   init();
 }
 
-// 改变方向（禁止直接掉头）
+// ---------- 暂停 ----------
+function togglePause() {
+  if (gameOver) return;
+  awaitingSave = false; // 从存档选择界面点“继续”时，直接开始游戏
+  paused = !paused;
+  if (paused) {
+    clearInterval(timer);
+    timer = null;
+    document.getElementById('overlayText').textContent = '已暂停';
+    document.getElementById('overlay').style.display = 'block';
+  } else {
+    document.getElementById('overlay').style.display = 'none';
+    timer = setInterval(step, speed);
+  }
+  updatePauseButton();
+  updateOverlayButtons();
+}
+
+function updatePauseButton() {
+  const btn = document.getElementById('btnPause');
+  btn.textContent = paused ? '▶ 继续' : '⏸ 暂停';
+  btn.classList.toggle('paused', paused);
+}
+
+// 暂停/存档选择时隐藏“重新开始”以外的干扰项，避免误触丢失进度
+function updateOverlayButtons() {
+  const hasSave = !!loadSaved();
+  document.getElementById('btnContinue').style.display =
+    (gameOver || awaitingSave) ? 'none' : 'inline-block';
+  document.getElementById('btnResume').style.display =
+    hasSave ? 'inline-block' : 'none';
+  document.getElementById('btnRestart').style.display =
+    (gameOver || paused || awaitingSave) ? 'inline-block' : 'none';
+  // 只有存在存档时才显示“删除存档”，避免无意义的按钮
+  document.getElementById('btnDelete').style.display =
+    hasSave ? 'inline-block' : 'none';
+}
+
+// ---------- 保存 / 读取 ----------
+// 唯一的落盘入口：序列化当前状态并更新 hasSave 标记。
+// saveGame / exitGame / autoSaveOnHide 都走这里，避免各自拼一份 data。
+function writeSave(silent = false) {
+  const data = {
+    version: SAVE_VERSION,
+    savedAt: Date.now(),
+    snake,
+    food,
+    dir,
+    nextDir,
+    score,
+    speed,
+    paused
+  };
+  // 隐私模式 / 配额满时写入会抛异常，storeSet 已兜底返回 false
+  if (!storeSet(SAVE_KEY, JSON.stringify(data))) {
+    if (!silent) showToast('保存失败：存储空间不足或被浏览器限制');
+    return false;
+  }
+  hasSave = true;
+  stepsSinceSave = 0;
+  return true;
+}
+
+// silent = true 时不弹提示（用于切后台/关页面时的自动保存）
+function saveGame(silent = false) {
+  if (gameOver) {
+    if (!silent) showToast('游戏已结束，无法保存');
+    return;
+  }
+  if (!writeSave(silent)) return;
+  if (!silent) {
+    showToast('已保存');
+    updateOverlayButtons();
+  }
+}
+
+// 删除存档：先确认，避免误触直接丢掉进度
+function deleteSave() {
+  if (!hasSave) {
+    showToast('没有存档');
+    return;
+  }
+  if (!confirm('确定删除存档？此操作不可恢复')) return;
+  storeRemove(SAVE_KEY);
+  hasSave = false;
+  awaitingSave = false;
+  showToast('存档已删除');
+  updateOverlayButtons();
+}
+
+// 读取并校验存档；同时把结果同步给 hasSave 标记
+function loadSaved() {
+  const raw = storeGet(SAVE_KEY);
+  if (!raw) {
+    hasSave = false;
+    return null;
+  }
+  try {
+    const data = JSON.parse(raw);
+    // 版本不兼容：字段结构变了，旧存档不可信，直接清掉而不是强行读取
+    if (data.version !== SAVE_VERSION) {
+      storeRemove(SAVE_KEY);
+      hasSave = false;
+      saveCorrupt = false; // 只是版本升级，不算损坏
+      return null;
+    }
+    // 基本校验：蛇身必须是非空数组，且坐标合法
+    if (!Array.isArray(data.snake) || data.snake.length === 0) throw new Error('bad snake');
+    if (data.snake.some(s =>
+      !Number.isInteger(s.x) || !Number.isInteger(s.y) ||
+      s.x < 0 || s.x >= COLS || s.y < 0 || s.y >= ROWS)) throw new Error('bad coords');
+    // 蛇身不能自相交（存档被改坏时会出现这种状态）
+    const seen = new Set(data.snake.map(s => s.x + ',' + s.y));
+    if (seen.size !== data.snake.length) throw new Error('snake overlaps');
+    // 食物坐标也要合法，且不能压在蛇身上，否则画面会错位
+    if (!Number.isInteger(data.food?.x) || !Number.isInteger(data.food?.y) ||
+        data.food.x < 0 || data.food.x >= COLS ||
+        data.food.y < 0 || data.food.y >= ROWS) throw new Error('bad food');
+    if (seen.has(data.food.x + ',' + data.food.y)) throw new Error('food on snake');
+    // 方向必须是单位向量（缺失时交给 resumeSaved 兜底），否则蛇会原地不动或斜着走
+    const validDir = d => !d || (Number.isInteger(d.x) && Number.isInteger(d.y) &&
+      Math.abs(d.x) + Math.abs(d.y) === 1);
+    if (!validDir(data.dir) || !validDir(data.nextDir)) throw new Error('bad dir');
+    hasSave = true;
+    return data;
+  } catch {
+    // 解析失败：清掉坏数据，避免每次启动都卡在同一个坏存档上
+    storeRemove(SAVE_KEY);
+    hasSave = false;
+    saveCorrupt = true;
+    return null;
+  }
+}
+
+// 把存档摘要成一句人话，用于“发现上次保存的进度”提示
+function saveSummary(data) {
+  const parts = ['长度 ' + data.snake.length + ' 格，得分 ' + (data.score || 0)];
+  if (Number.isInteger(data.savedAt)) {
+    const mins = Math.round((Date.now() - data.savedAt) / 60000);
+    if (mins < 1) parts.push('刚刚保存');
+    else if (mins < 60) parts.push(mins + ' 分钟前保存');
+    else parts.push(new Date(data.savedAt).toLocaleString());
+  }
+  return parts.join('，');
+}
+
+function resumeSaved() {
+  const data = loadSaved();
+  if (!data) {
+    showToast('没有存档');
+    return;
+  }
+  snake = data.snake;
+  food = data.food;
+  dir = data.dir || { x: 1, y: 0 };
+  nextDir = data.nextDir || dir;
+
+  // 存档里的方向若与蛇身走向相反（例如被手动改过），恢复后第一步就会撞死自己。
+  // 这里按“头 → 第二节”的实际走向纠正一下。
+  if (snake.length > 1) {
+    const hx = snake[0].x - snake[1].x;
+    const hy = snake[0].y - snake[1].y;
+    if (dir.x === -hx && dir.y === -hy) {
+      dir = { x: hx, y: hy };
+      nextDir = dir;
+    }
+  }
+
+  score = data.score || 0;
+  // 速度做下限/上限保护，避免存档被改坏后定时器失控
+  speed = Math.min(400, Math.max(60, data.speed || 200));
+  gameOver = false;
+  awaitingSave = false;
+  paused = !!data.paused; // 尊重存档时的暂停状态
+  document.getElementById('score').textContent = score;
+  updatePauseButton();
+  clearInterval(timer);
+  if (paused) {
+    timer = null;
+    document.getElementById('overlayText').textContent = '已读取存档（暂停中）';
+    document.getElementById('overlay').style.display = 'block';
+  } else {
+    document.getElementById('overlay').style.display = 'none';
+    timer = setInterval(step, speed);
+  }
+  updateOverlayButtons();
+  draw();
+  showToast('已读取存档');
+}
+
+// ---------- 退出 ----------
+function exitGame() {
+  // 退出前先自动落盘，避免进度丢失（此时 gameOver 还未置位）
+  if (!gameOver && !awaitingSave) saveGame(true);
+  clearInterval(timer);
+  timer = null;
+  gameOver = true;
+  paused = false;
+  updatePauseButton();
+  draw();
+
+  // 浏览器不允许脚本关闭用户自己打开的标签页，所以这里改为跳转到空白页：
+  // 页面还在，但游戏内容消失，视觉上等同于退出。
+  // 用 replace 而不是赋值 href —— 避免退出后按“后退”又回到游戏现场。
+  try {
+    location.replace('about:blank');
+  } catch {
+    // 个别受限环境（如沙箱 iframe）会拒绝跳转，退回本地提示兜底
+    document.getElementById('overlayText').textContent =
+      '已退出游戏，进度已保存。\n得分: ' + score +
+      '\n跳转失败，请手动关闭标签页';
+    document.getElementById('overlay').style.display = 'block';
+    updateOverlayButtons();
+  }
+}
+
+// 顶部提示条
+let toastTimer = null;
+function showToast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.style.opacity = '1';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.style.opacity = '0'; }, 1500);
+}
+
+// 改变方向（禁止直接掉头；暂停/结束时不响应）
 function setDir(newDir) {
+  if (paused || gameOver) return;
   if (newDir.x !== -dir.x || newDir.y !== -dir.y) {
     nextDir = newDir;
   }
 }
 
-// 键盘控制：方向键 / WASD（电脑用）
+// 键盘控制：方向键 / WASD（电脑用），空格或 P 暂停
 document.addEventListener('keydown', e => {
   const key = e.key.toLowerCase();
+
+  // 焦点在按钮上时，空格交给按钮本身处理（避免重复触发）
+  if ((key === ' ' || key === 'p') && e.target.tagName === 'BUTTON') return;
+
+  if (key === ' ' || key === 'p') {
+    togglePause();
+    e.preventDefault();
+    return;
+  }
+
+  if (paused || gameOver) return;
+
   let newDir = null;
 
   if (key === 'arrowup' || key === 'w') newDir = { x: 0, y: -1 };
@@ -234,6 +694,116 @@ canvas.addEventListener('touchend', e => {
   }
 });
 
+// 虚拟方向控制圆盘（摇杆）：拖动或点击圆盘即可设定方向
+const pad = document.getElementById('pad');
+const knob = document.getElementById('knob');
+const PAD_RADIUS = 52; // 手柄可移动的最大半径
+const DEAD_ZONE = 12;  // 死区：位移太小不改变方向，避免抖动误触
+
+let padPointerId = null;
+
+// ---------- 摇杆显隐：触摸/滑动屏幕时淡入，闲置后淡出 ----------
+const PAD_IDLE_MS = 1500; // 无操作多久后淡出
+let padHideTimer = null;
+
+function showPad() {
+  pad.classList.add('show');
+  clearTimeout(padHideTimer);
+  padHideTimer = setTimeout(() => {
+    // 手指还按在圆盘上时不要淡出，否则拖到一半摇杆消失
+    if (padPointerId === null) pad.classList.remove('show');
+  }, PAD_IDLE_MS);
+}
+
+// 圆盘中心在屏幕上的坐标
+function padCenter() {
+  const r = pad.getBoundingClientRect();
+  return { cx: r.left + r.width / 2, cy: r.top + r.height / 2 };
+}
+
+// 根据位移向量取主方向（水平/垂直中较大的那个）
+function dirFromVector(dx, dy) {
+  if (Math.abs(dx) > Math.abs(dy)) {
+    return { x: dx > 0 ? 1 : -1, y: 0 };
+  }
+  return { x: 0, y: dy > 0 ? 1 : -1 };
+}
+
+function updatePad(e) {
+  const { cx, cy } = padCenter();
+  let dx = e.clientX - cx;
+  let dy = e.clientY - cy;
+
+  const len = Math.hypot(dx, dy);
+  // 超出圆盘范围时，把向量限制在圆盘边缘
+  if (len > PAD_RADIUS) {
+    dx = dx / len * PAD_RADIUS;
+    dy = dy / len * PAD_RADIUS;
+  }
+
+  knob.style.transform = `translate(${dx}px, ${dy}px)`;
+
+  if (len < DEAD_ZONE) return;
+  setDir(dirFromVector(dx, dy));
+}
+
+// resetPad 定义在下方（pointerup/pointercancel 注册处），此处不再重复定义
+
+pad.addEventListener('pointerdown', e => {
+  padPointerId = e.pointerId;
+  // 锁定指针：即使手指滑出圆盘也能继续跟踪
+  pad.setPointerCapture(e.pointerId);
+  // 摇杆平时是隐藏的：第一次按下只负责把它唤出来，不立即转向，
+  // 避免手指恰好落在摇杆区域时误改方向
+  if (!pad.classList.contains('show')) {
+    showPad();
+  } else {
+    updatePad(e);
+  }
+  e.preventDefault();
+});
+
+pad.addEventListener('pointermove', e => {
+  if (padPointerId !== e.pointerId) return;
+  updatePad(e);
+  e.preventDefault();
+});
+
+pad.addEventListener('pointerup', resetPad);
+pad.addEventListener('pointercancel', resetPad);
+
+// 手指抬起后重新计时，让摇杆再停留一会儿
+function resetPad(e) {
+  if (padPointerId !== e.pointerId) return;
+  padPointerId = null;
+  knob.style.transform = 'translate(0, 0)';
+  showPad();
+}
+
+// ---------- 自动保存 ----------
+// 切后台 / 关页面 / 刷新时自动暂停并落盘，下次打开可直接续上
+function autoSaveOnHide() {
+  if (gameOver || awaitingSave) return;
+  if (!paused) {
+    paused = true;
+    clearInterval(timer);
+    timer = null;
+    updatePauseButton();
+    document.getElementById('overlayText').textContent = '已自动暂停并保存';
+    document.getElementById('overlay').style.display = 'block';
+  }
+  saveGame(true);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) autoSaveOnHide();
+});
+window.addEventListener('pagehide', autoSaveOnHide);
+
+// 高分屏 / 窗口尺寸变化时重建后备缓冲区
+window.addEventListener('resize', setupCanvas);
+
+setupCanvas();
 init();
 </script>
 </body>
