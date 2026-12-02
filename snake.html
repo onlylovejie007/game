@@ -156,6 +156,8 @@
     background: rgba(15, 15, 26, 0.96);
     text-align: center;
     padding: 24px;
+    /* 不拦截触摸：让首次触摸穿透到画布，触发横屏锁定尝试 */
+    pointer-events: none;
   }
   #rotateTip .phone-icon {
     font-size: 52px;
@@ -477,7 +479,7 @@ function updateOverlayButtons() {
 // ---------- 保存 / 读取 ----------
 // 唯一的落盘入口：序列化当前状态并更新 hasSave 标记。
 // saveGame / exitGame / autoSaveOnHide 都走这里，避免各自拼一份 data。
-function writeSave(silent = false) {
+function writeSdaoave(silent = false) {
   const data = {
     version: SAVE_VERSION,
     savedAt: Date.now(),
