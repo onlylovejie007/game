@@ -93,8 +93,9 @@
   /* 虚拟方向控制圆盘（摇杆）：固定在左下角，避开底部居中的工具栏 */
   #pad {
     position: fixed;
-    left: 16px;
-    bottom: 70px;
+    /* 位置由 JS 在手指按下处动态设定（placePad），这里只给初始值 */
+    left: 0;
+    top: 0;
     z-index: 15;
     width: 150px;
     height: 150px;
@@ -109,6 +110,9 @@
     /* 平时不可见，触摸/滑动屏幕时才淡入（半透明） */
     opacity: 0;
     transition: opacity 0.25s ease;
+    /* 摇杆只作可视化反馈，不拦截触摸：所有触摸都由画布接收，
+       这样手指落在屏幕任意位置都能在该处唤出摇杆 */
+    pointer-events: none;
   }
   #pad.show { opacity: 0.5; }
   /* 四个方向标记，仅作装饰，不拦截事件 */
@@ -138,6 +142,34 @@
     transition: transform 0.08s linear;
   }
   #hint { margin-top: 8px; font-size: 12px; color: #777; }
+
+  /* 竖屏旋转提示：普通浏览器无法强制旋转屏幕，竖持手机时用遮罩引导用户横过来 */
+  #rotateTip {
+    position: fixed;
+    inset: 0;
+    z-index: 100;
+    display: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    background: rgba(15, 15, 26, 0.96);
+    text-align: center;
+    padding: 24px;
+  }
+  #rotateTip .phone-icon {
+    font-size: 52px;
+    animation: rotatePhone 1.6s ease-in-out infinite;
+  }
+  #rotateTip p { margin: 0; font-size: 18px; line-height: 1.6; color: #ddd; }
+  @keyframes rotatePhone {
+    0%, 30%   { transform: rotate(0deg); }
+    55%, 100% { transform: rotate(90deg); }
+  }
+  /* 竖屏时显示提示（横屏或桌面宽窗口自动隐藏） */
+  @media (orientation: portrait) {
+    #rotateTip.show { display: flex; }
+  }
 
   /* 工具栏：暂停 / 保存 / 退出 —— 固定在底部，矮屏上也不会被裁掉 */
   #toolbar {
@@ -192,6 +224,12 @@
 </div>
 
 <div id="toast"></div>
+
+<!-- 竖屏时引导用户横屏（普通浏览器无法强制旋转，只能提示） -->
+<div id="rotateTip">
+  <div class="phone-icon">📱</div>
+  <p>请旋转手机至横屏<br>以获得最佳游戏体验</p>
+</div>
 
 <div id="overlay">
   <div id="overlayText"></div>
@@ -660,61 +698,63 @@ document.addEventListener('keydown', e => {
   }
 });
 
-// 触控控制：在画布上滑动即可改变方向（手机用）
-let touchStartX = 0;
-let touchStartY = 0;
-const SWIPE_THRESHOLD = 30; // 滑动超过这个像素才算有效方向
+// 触控控制：手指按下处唤出摇杆，拖动摇杆手柄实时转向（手机用）
+let touchActive = false; // 当前是否有手指按在屏幕上（用于阻止摇杆拖动中淡出）
 
 canvas.addEventListener('touchstart', e => {
   const t = e.touches[0];
-  touchStartX = t.clientX;
-  touchStartY = t.clientY;
-  // 触摸屏幕任意位置即唤出左下角摇杆（之前只有按中隐形摇杆区才显示，导致新手找不到）
-  showPad();
+  touchActive = true;
+  // 摇杆圆盘直接出现在手指触碰的位置
+  placePad(t.clientX, t.clientY);
 }, { passive: true });
 
 canvas.addEventListener('touchmove', e => {
   // 阻止页面滚动
   e.preventDefault();
+  if (!touchActive) return;
+  const t = e.touches[0];
+  // 手柄跟随手指，位移超过死区即转向
+  updatePadAt(t.clientX, t.clientY);
 }, { passive: false });
 
-canvas.addEventListener('touchend', e => {
-  const t = e.changedTouches[0];
-  const dx = t.clientX - touchStartX;
-  const dy = t.clientY - touchStartY;
+function endTouch() {
+  touchActive = false;
+  // 松手后手柄回中，摇杆停留片刻再淡出
+  knob.style.transform = 'translate(0, 0)';
+  showPad();
+}
+canvas.addEventListener('touchend', endTouch);
+canvas.addEventListener('touchcancel', endTouch);
 
-  // 滑动距离太短，忽略
-  if (Math.abs(dx) < SWIPE_THRESHOLD && Math.abs(dy) < SWIPE_THRESHOLD) {
-    return;
-  }
-
-  // 取水平/垂直中较大的那个方向
-  if (Math.abs(dx) > Math.abs(dy)) {
-    setDir({ x: dx > 0 ? 1 : -1, y: 0 });
-  } else {
-    setDir({ x: 0, y: dy > 0 ? 1 : -1 });
-  }
-});
-
-// 虚拟方向控制圆盘（摇杆）：拖动或点击圆盘即可设定方向
+// 虚拟方向控制圆盘（摇杆）：圆盘在手指触碰点出现，拖动手柄实时转向
 const pad = document.getElementById('pad');
 const knob = document.getElementById('knob');
-const PAD_RADIUS = 52; // 手柄可移动的最大半径
-const DEAD_ZONE = 12;  // 死区：位移太小不改变方向，避免抖动误触
+const PAD_SIZE = 150;   // 圆盘直径（与 CSS 中宽高保持一致）
+const PAD_RADIUS = 52;  // 手柄可移动的最大半径
+const DEAD_ZONE = 12;   // 死区：位移太小不改变方向，避免抖动误触
 
-let padPointerId = null;
-
-// ---------- 摇杆显隐：触摸/滑动屏幕时淡入，闲置后淡出 ----------
-const PAD_IDLE_MS = 1500; // 无操作多久后淡出
+// ---------- 摇杆显隐：触摸屏幕时淡入，松手/闲置后淡出 ----------
+const PAD_IDLE_MS = 1500; // 松手后多久淡出
 let padHideTimer = null;
 
 function showPad() {
   pad.classList.add('show');
   clearTimeout(padHideTimer);
   padHideTimer = setTimeout(() => {
-    // 手指还按在圆盘上时不要淡出，否则拖到一半摇杆消失
-    if (padPointerId === null) pad.classList.remove('show');
+    // 手指还按在屏幕上时不要淡出，否则拖到一半摇杆消失
+    if (!touchActive) pad.classList.remove('show');
   }, PAD_IDLE_MS);
+}
+
+// 把圆盘中心放到手指触碰的屏幕坐标，并限制在视口内，避免贴边时圆盘超出屏幕
+function placePad(x, y) {
+  const half = PAD_SIZE / 2;
+  const cx = Math.min(Math.max(x, half), window.innerWidth - half);
+  const cy = Math.min(Math.max(y, half), window.innerHeight - half);
+  pad.style.left = (cx - half) + 'px';
+  pad.style.top = (cy - half) + 'px';
+  knob.style.transform = 'translate(0, 0)';
+  showPad();
 }
 
 // 圆盘中心在屏幕上的坐标
@@ -731,13 +771,13 @@ function dirFromVector(dx, dy) {
   return { x: 0, y: dy > 0 ? 1 : -1 };
 }
 
-function updatePad(e) {
+// 手指移动到 (x, y)：手柄相对圆盘中心偏移，超出圆盘时夹到边缘
+function updatePadAt(x, y) {
   const { cx, cy } = padCenter();
-  let dx = e.clientX - cx;
-  let dy = e.clientY - cy;
+  let dx = x - cx;
+  let dy = y - cy;
 
   const len = Math.hypot(dx, dy);
-  // 超出圆盘范围时，把向量限制在圆盘边缘
   if (len > PAD_RADIUS) {
     dx = dx / len * PAD_RADIUS;
     dy = dy / len * PAD_RADIUS;
@@ -747,39 +787,6 @@ function updatePad(e) {
 
   if (len < DEAD_ZONE) return;
   setDir(dirFromVector(dx, dy));
-}
-
-// resetPad 定义在下方（pointerup/pointercancel 注册处），此处不再重复定义
-
-pad.addEventListener('pointerdown', e => {
-  padPointerId = e.pointerId;
-  // 锁定指针：即使手指滑出圆盘也能继续跟踪
-  pad.setPointerCapture(e.pointerId);
-  // 摇杆平时是隐藏的：第一次按下只负责把它唤出来，不立即转向，
-  // 避免手指恰好落在摇杆区域时误改方向
-  if (!pad.classList.contains('show')) {
-    showPad();
-  } else {
-    updatePad(e);
-  }
-  e.preventDefault();
-});
-
-pad.addEventListener('pointermove', e => {
-  if (padPointerId !== e.pointerId) return;
-  updatePad(e);
-  e.preventDefault();
-});
-
-pad.addEventListener('pointerup', resetPad);
-pad.addEventListener('pointercancel', resetPad);
-
-// 手指抬起后重新计时，让摇杆再停留一会儿
-function resetPad(e) {
-  if (padPointerId !== e.pointerId) return;
-  padPointerId = null;
-  knob.style.transform = 'translate(0, 0)';
-  showPad();
 }
 
 // ---------- 自动保存 ----------
@@ -804,6 +811,41 @@ window.addEventListener('pagehide', autoSaveOnHide);
 
 // 高分屏 / 窗口尺寸变化时重建后备缓冲区
 window.addEventListener('resize', setupCanvas);
+
+// ---------- 横屏处理 ----------
+// 普通浏览器无法随意旋转屏幕：支持的设备在首次触摸时进入全屏并锁定横屏，
+// 不支持的设备（尤其 iOS Safari）则在竖屏时显示遮罩，引导用户手动旋转。
+const rotateTip = document.getElementById('rotateTip');
+const isTouchDevice =
+  window.matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
+
+function checkOrientation() {
+  // 用视口宽高判断方向，比 screen.orientation.type 兼容性更好
+  const portrait = window.innerHeight > window.innerWidth;
+  rotateTip.classList.toggle('show', isTouchDevice && portrait);
+}
+
+async function tryLockLandscape() {
+  try {
+    const el = document.documentElement;
+    // orientation.lock 通常要求先进入全屏
+    if (!document.fullscreenElement) {
+      if (el.requestFullscreen) await el.requestFullscreen();
+      else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+    }
+    if (screen.orientation && typeof screen.orientation.lock === 'function') {
+      await screen.orientation.lock('landscape');
+    }
+  } catch {
+    // 不支持锁定或用户拒绝全屏：忽略，交给竖屏旋转提示兜底
+  }
+}
+
+// 首次触摸时尝试锁定（必须在用户手势内调用 requestFullscreen / lock）
+document.addEventListener('touchstart', tryLockLandscape, { once: true, passive: true });
+window.addEventListener('resize', checkOrientation);
+window.addEventListener('orientationchange', checkOrientation);
+checkOrientation();
 
 setupCanvas();
 init();
