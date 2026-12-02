@@ -3,3 +3,6 @@
 .vscode/
 __pycache__/
 *.pyc
+
+# 临时校验脚本
+_check.py
