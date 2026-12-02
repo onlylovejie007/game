@@ -669,6 +669,8 @@ canvas.addEventListener('touchstart', e => {
   const t = e.touches[0];
   touchStartX = t.clientX;
   touchStartY = t.clientY;
+  // 触摸屏幕任意位置即唤出左下角摇杆（之前只有按中隐形摇杆区才显示，导致新手找不到）
+  showPad();
 }, { passive: true });
 
 canvas.addEventListener('touchmove', e => {
